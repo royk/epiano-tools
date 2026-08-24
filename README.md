@@ -162,6 +162,51 @@ fails.
    exported files ended up at (or near) maximum velocity — dynamics were
    lost. Fixed here by dividing by 127 before writing.
 
+## Ear training
+
+A second kiosk mode, separate from sheet music: the app plays a short
+musical example on the piano and you answer using the foot pedals. Pressing
+any of the 6 ear-training pedals switches into this mode; pressing any of
+the original sheet-music pedals switches straight back (and still performs
+its normal page/song/record action). Switching modes cancels any
+in-progress ear-training audio so a stray note can't fire later while
+you're back playing.
+
+**Controls** — CC33–38 by default (keyboard fallback `1`–`4` for the
+options, `l` to replay, `k` to skip):
+- **Options 1–4** (CC35–38): pick your answer.
+- **Replay** (CC33): hear the current question again.
+- **Skip** (CC34): give up on the current question and get a new one.
+
+**The one game so far — Interval Recognition**: the app plays two notes on
+the piano, one after the other (never stacked), and you pick the interval's
+name from 4 choices. A correct answer shows green feedback and
+auto-advances to a new question after a moment; an incorrect answer shows
+red and lets you try again on the same question.
+
+**Architecture** (`src/earTraining/`), built so more games can be added
+without touching the pedal-dispatch plumbing in `src/main.js`:
+- `games/intervalRecognition.js` — a game is a plain object exposing
+  `generateQuestion()`, `playQuestion(question, playNote)`, and
+  `describeQuestion(question)`. `playNote(note, delayMs)` is provided by
+  the engine, so a game only needs to say *when* notes start; the engine
+  owns sending the actual MIDI and how long each note rings.
+- `games/index.js` — registry mapping game id → game object. Adding a new
+  game (stacked intervals, chord ID, "play this chord", scale-degree ID,
+  chord progressions, etc.) means adding one file here and one line to the
+  registry.
+- `engine.js` — orchestrates the current game: generates/replays/skips
+  questions, scores multiple-choice answers, and schedules the MIDI
+  note-on/off (reusing whichever output `recorder.js` already picked for
+  playback). Reports state to `main.js` via a render callback rather than
+  touching the DOM itself, so the UI layer stays swappable.
+
+A future "perform" style game (play back what you hear, play a given
+chord) would need live piano input rather than pedal choices — `engine.js`
+has a comment marking where `main.js`'s existing `handlePianoMessage` piano
+feed would plug in for that case; not built yet since the current game
+doesn't need it.
+
 ## Page rendering
 
 Pages are rasterized to PNG on the server (`pdfRenderer.js`, using pdf.js

@@ -10,6 +10,7 @@ import {
   getState as getRecorderState,
   onRecorderStateChange,
 } from './recorder.js';
+import * as earTraining from './earTraining/engine.js';
 
 const hud = document.getElementById('hud');
 const hudTitle = document.getElementById('hud-title');
@@ -19,12 +20,32 @@ const midiStatusEl = document.getElementById('midi-status');
 const midiLogEl = document.getElementById('midi-log');
 const recorderStatusEl = document.getElementById('recorder-status');
 const pianoStatusEl = document.getElementById('piano-status');
+const pageCanvas = document.getElementById('page-canvas');
+const tapZonePrev = document.getElementById('tap-zone-prev');
+const tapZoneNext = document.getElementById('tap-zone-next');
+const earTrainingEl = document.getElementById('ear-training');
+const etGameTitleEl = document.getElementById('et-game-title');
+const etPromptEl = document.getElementById('et-prompt');
+const etOptionEls = [...document.querySelectorAll('.et-option')];
+const etFeedbackEl = document.getElementById('et-feedback');
+
+const SHEET_ACTIONS = new Set([
+  'nextPage',
+  'prevPage',
+  'nextSong',
+  'prevSong',
+  'record',
+  'playback',
+  'export',
+]);
+const EAR_ACTIONS = new Set(['etReplay', 'etSkip', 'etOption1', 'etOption2', 'etOption3', 'etOption4']);
 
 const state = {
   songs: [],
   songIndex: 0,
   page: 1,
   numPages: 0,
+  mode: 'sheet', // 'sheet' | 'earTraining'
 };
 
 let hudTimer = null;
@@ -95,7 +116,7 @@ async function exportAction() {
   }
 }
 
-const actions = {
+const sheetActions = {
   nextPage,
   prevPage,
   nextSong,
@@ -104,6 +125,69 @@ const actions = {
   playback: playBack,
   export: exportAction,
 };
+
+const earActions = {
+  etReplay: earTraining.replay,
+  etSkip: earTraining.skip,
+  etOption1: () => earTraining.selectOption(0),
+  etOption2: () => earTraining.selectOption(1),
+  etOption3: () => earTraining.selectOption(2),
+  etOption4: () => earTraining.selectOption(3),
+};
+
+function switchToSheetMode() {
+  if (state.mode === 'sheet') return;
+  state.mode = 'sheet';
+  earTraining.stop();
+  earTrainingEl.classList.add('hidden');
+  pageCanvas.classList.remove('hidden');
+  tapZonePrev.classList.remove('hidden');
+  tapZoneNext.classList.remove('hidden');
+  render();
+}
+
+function switchToEarTraining() {
+  if (state.mode === 'earTraining') return;
+  state.mode = 'earTraining';
+  pageCanvas.classList.add('hidden');
+  tapZonePrev.classList.add('hidden');
+  tapZoneNext.classList.add('hidden');
+  earTrainingEl.classList.remove('hidden');
+  earTraining.start(renderEarTraining);
+}
+
+function renderEarTraining(etState) {
+  etGameTitleEl.textContent = etState.gameTitle;
+  etPromptEl.textContent = etState.prompt;
+
+  etOptionEls.forEach((el, i) => {
+    el.textContent = etState.choices[i];
+    el.classList.remove('correct', 'incorrect');
+    if (etState.feedback) {
+      if (i === etState.feedback.correctIndex) el.classList.add('correct');
+      else if (etState.feedback.correct === false && i === etState.feedback.selectedIndex) el.classList.add('incorrect');
+    }
+  });
+
+  if (etState.feedback) {
+    etFeedbackEl.textContent = etState.feedback.correct ? 'Correct!' : 'Not quite - try again';
+    etFeedbackEl.classList.toggle('correct', etState.feedback.correct);
+    etFeedbackEl.classList.toggle('incorrect', !etState.feedback.correct);
+  } else {
+    etFeedbackEl.textContent = '';
+    etFeedbackEl.classList.remove('correct', 'incorrect');
+  }
+}
+
+function doSheetAction(name) {
+  switchToSheetMode();
+  sheetActions[name]?.();
+}
+
+function doEarAction(name) {
+  switchToEarTraining();
+  earActions[name]?.();
+}
 
 function updateRecorderStatus(recState) {
   recorderStatusEl.classList.remove('armed', 'recording', 'playback');
@@ -139,39 +223,55 @@ function flashRecorderMessage(text) {
 onRecorderStateChange(updateRecorderStatus);
 
 function wireInput() {
-  document.getElementById('tap-zone-next').addEventListener('click', nextPage);
-  document.getElementById('tap-zone-prev').addEventListener('click', prevPage);
+  tapZoneNext.addEventListener('click', () => doSheetAction('nextPage'));
+  tapZonePrev.addEventListener('click', () => doSheetAction('prevPage'));
+
+  etOptionEls.forEach((el, i) => {
+    el.addEventListener('click', () => doEarAction(`etOption${i + 1}`));
+  });
 
   window.addEventListener('keydown', (e) => {
     switch (e.key) {
       case 'ArrowRight':
       case ' ':
       case 'PageDown':
-        nextPage();
+        doSheetAction('nextPage');
         break;
       case 'ArrowLeft':
       case 'PageUp':
-        prevPage();
+        doSheetAction('prevPage');
         break;
       case 'ArrowDown':
       case 'n':
-        nextSong();
+        doSheetAction('nextSong');
         break;
       case 'ArrowUp':
       case 'p':
-        prevSong();
+        doSheetAction('prevSong');
         break;
       case 'd':
         midiDebug.classList.toggle('hidden');
         break;
       case 'r':
-        toggleRecord();
+        doSheetAction('record');
         break;
       case 'y':
-        playBack();
+        doSheetAction('playback');
         break;
       case 'x':
-        exportAction();
+        doSheetAction('export');
+        break;
+      case '1':
+      case '2':
+      case '3':
+      case '4':
+        doEarAction(`etOption${e.key}`);
+        break;
+      case 'l':
+        doEarAction('etReplay');
+        break;
+      case 'k':
+        doEarAction('etSkip');
         break;
       default:
         break;
@@ -226,7 +326,10 @@ async function start() {
 
   initMidi({
     mappings: config.midi,
-    onAction: (action) => actions[action]?.(),
+    onAction: (action) => {
+      if (EAR_ACTIONS.has(action)) doEarAction(action);
+      else if (SHEET_ACTIONS.has(action)) doSheetAction(action);
+    },
     onMessage: appendMidiLog,
     onStatus: (status) => {
       midiStatusEl.textContent = status;
@@ -240,6 +343,7 @@ async function start() {
     onDevicesChanged: (access, pedalPattern, pianoInput) => {
       const output = pickOutput(access, pianoInput?.name, pedalPattern);
       setOutput(output);
+      earTraining.setOutput(output);
       updatePianoStatus(!!pianoInput);
       console.log(
         pianoInput

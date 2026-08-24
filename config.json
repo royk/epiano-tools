@@ -22,6 +22,25 @@
     ],
     "export": [
       { "type": "cc", "controller": 29, "value": 0 }
+    ],
+
+    "etReplay": [
+      { "type": "cc", "controller": 33, "value": 0 }
+    ],
+    "etSkip": [
+      { "type": "cc", "controller": 34, "value": 0 }
+    ],
+    "etOption1": [
+      { "type": "cc", "controller": 35, "value": 0 }
+    ],
+    "etOption2": [
+      { "type": "cc", "controller": 36, "value": 0 }
+    ],
+    "etOption3": [
+      { "type": "cc", "controller": 37, "value": 0 }
+    ],
+    "etOption4": [
+      { "type": "cc", "controller": 38, "value": 0 }
     ]
   }
 }
