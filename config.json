@@ -1,0 +1,27 @@
+{
+  "port": 3131,
+  "musicDir": "./music",
+
+  "setlist": "auto",
+
+  "midi": {
+    "prevPage": [
+      { "type": "cc", "controller": 31, "value": 0 }
+    ],
+    "nextPage": [
+      { "type": "cc", "controller": 32, "value": 0 }
+    ],
+    "nextSong": [
+      { "type": "cc", "controller": 30, "value": 0 }
+    ],
+    "record": [
+      { "type": "cc", "controller": 27, "value": 0 }
+    ],
+    "playback": [
+      { "type": "cc", "controller": 28, "value": 0 }
+    ],
+    "export": [
+      { "type": "cc", "controller": 29, "value": 0 }
+    ]
+  }
+}
