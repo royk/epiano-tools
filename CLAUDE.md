@@ -70,28 +70,53 @@ dispatch pattern. Pressing any pedal in a mode's CC block switches
 through the exact same wrapper functions as MIDI actions, so pedal and
 keyboard behavior can't drift apart.
 
-**Ear training is a game-plugin system** (`src/earTraining/`), built this
-way on purpose because more games are planned (stacked intervals, chord
-ID, "play this chord", scale-degree ID, chord progressions):
-- A game is a plain object (see `games/intervalRecognition.js`) exposing
-  `generateQuestion()`, `playQuestion(question, playNote)`, and
-  `describeQuestion(question)`, plus an optional `playMistake(question,
-  selectedIndex, playNote)` that the engine calls on a wrong answer (used
-  by interval recognition to play the picked-wrong interval immediately
-  followed by the correct one, same root both times, for contrast — a game
-  without one just doesn't get that step). None of this touches MIDI I/O or
-  the DOM directly — `playNote(note, delayMs)` is handed in by the engine,
-  so a game only decides *when* notes start.
-- `games/index.js` is the registry (game id -> game object) — adding a
-  game is one new file + one line here, no changes to dispatch plumbing.
-- `engine.js` orchestrates the active game (replay/skip/score an answer),
-  owns MIDI note-on/off scheduling, and reports state to `main.js` via a
-  render callback rather than touching the DOM — same pattern as
-  `recorder.js`'s `onRecorderStateChange`.
-- Only "choice" style games (pick from 4 options) exist today. A future
-  "perform" style game (play back what you hear) would need live piano
-  note input; `engine.js` has a comment marking where `main.js`'s existing
-  `handlePianoMessage` piano feed would plug in for that — not built yet.
+**Ear training is a game-plugin system with a fixed rotation**
+(`src/earTraining/`), built this way on purpose because more games are
+planned (stacked intervals, chord ID, "play this chord", scale-degree ID,
+chord progressions). A session plays `ROUNDS_PER_GAME` (4) questions of one
+game, then auto-advances to the next game in `games/index.js`'s
+`gameOrder`, wrapping around — there's no pedal free for a "switch game"
+control (all 6 are used by 4 options + replay + skip), so skipping a
+question is also how you fast-forward past a game you don't want right
+now.
+- A game is a plain object (see `games/intervalRecognition.js` for
+  `interactionType: 'choice'`, `games/playInterval.js` for `'perform'`)
+  exposing `generateQuestion()` and `describeQuestion(question)`. Choice
+  games put `choices`/`correctIndex` on the question; perform games
+  instead implement `checkAnswer(question, notes)` (`notes` = the 2 MIDI
+  note numbers played, in order — there's no pedal index to compare
+  against for a perform game). `playQuestion`, `playMistake(question,
+  answer, playNote)`, and `describeMistake(question, answer)` are all
+  optional — a perform game with no audio prompt (like Play the Interval)
+  just omits `playQuestion` and relies on `playMistake` to play the
+  correct answer once for reference on a wrong attempt (no need to echo
+  back what the performer played - they already heard it live from the
+  instrument). None of this touches MIDI I/O or the DOM directly —
+  `playNote(note, delayMs)` is handed in by the engine, so a game only
+  decides *when* notes start.
+- `games/theory.js` holds the shared interval table, MIDI note-name
+  formatting, and audio-scheduling helper both current games use — pull
+  something in here rather than duplicating it when adding a third game.
+- `games/index.js` is the registry (game id -> game object) plus the
+  explicit `gameOrder` rotation array — adding a game is one new file +
+  one entry in each, no changes to dispatch plumbing.
+- `engine.js` owns the rotation/rounds state machine (`nextQuestion()` is
+  the single place that advances a round and, when the budget's used up,
+  swaps `currentGame`) alongside the per-question orchestration
+  (replay/skip/score), MIDI note-on/off scheduling, and reporting state to
+  `main.js` via a render callback rather than touching the DOM — same
+  pattern as `recorder.js`'s `onRecorderStateChange`.
+- **Perform games need live piano input**: `engine.js` exports
+  `handlePianoMessage(msg)`, and `main.js`'s `onPianoMessage` callback
+  (already feeding `recorder.js` on every piano note) now also calls it,
+  but only when `state.mode === 'earTraining'`. `engine.js` additionally
+  guards internally with its own `active` flag (true only between
+  `start()`/`stop()`) rather than trusting that mode check alone — `question`
+  is deliberately *not* cleared on `stop()` (so resuming continues an
+  in-progress question), so a stale non-null `question` can't by itself
+  prove a session is live. Without both guards, piano notes played during
+  ordinary sheet-music practice could silently complete a dormant perform
+  question in the background.
 
 **Recorder** (`src/recorder.js` + `midiExport.js`, ported from
 [instant-loopback-recorder](https://github.com/royk/instant-loopback-recorder)):

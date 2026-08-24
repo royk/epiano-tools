@@ -180,40 +180,68 @@ options, `l` to replay, `k` to skip):
 - **Replay** (CC33): hear the current question again.
 - **Skip** (CC34): give up on the current question and get a new one.
 
-**The one game so far — Interval Recognition**: the app plays two notes on
-the piano, one after the other (never stacked), and you pick the interval's
+**Game rotation**: a session plays 4 questions of one game, then
+automatically moves to the next game and repeats, wrapping back to the
+first — since all 6 ear-training pedals are already spoken for (4 answer
+options + replay + skip), there's no spare pedal for a "switch game"
+control. Skipping a question consumes a round exactly like answering one,
+so mashing skip is a valid way to fast-forward past a game you don't feel
+like practicing right now. The current game/round shows in the small
+top-left label (e.g. "Play the Interval — round 3/4"). Leaving and
+re-entering ear-training mode resumes wherever the rotation left off
+rather than restarting.
+
+**Interval Recognition** (a "choice" game): the app plays two notes on the
+piano, one after the other (never stacked), and you pick the interval's
 name from 4 choices. A correct answer shows green feedback and
-auto-advances to a new question after a moment. An incorrect answer shows
-red, then plays the interval you actually picked (same root note, same
-direction, just the wrong distance) immediately followed by the interval
-that was actually asked — so the two are easy to compare by ear back to
-back — and lets you try again on the same question.
+auto-advances after a moment. An incorrect answer shows red, then plays
+the interval you actually picked (same root note, same direction, just the
+wrong distance) immediately followed by the interval that was actually
+asked — so the two are easy to compare by ear back to back — and lets you
+try again on the same question.
+
+**Play the Interval** (a "perform" game): the app shows a root note and an
+interval name/direction as text — no audio prompt, since you're at a real
+piano and can just read the notation — and waits for you to physically
+play the two notes, root first, in the shown direction. Get it right and
+it advances the same way; get it wrong and it names what you actually
+played vs. what was expected, then plays the correct interval once for
+reference (no need to replay what you played — you just heard that
+directly from the piano).
 
 **Architecture** (`src/earTraining/`), built so more games can be added
 without touching the pedal-dispatch plumbing in `src/main.js`:
-- `games/intervalRecognition.js` — a game is a plain object exposing
-  `generateQuestion()`, `playQuestion(question, playNote)`, and
-  `describeQuestion(question)`, plus an optional `playMistake(question,
-  selectedIndex, playNote)` the engine calls on a wrong answer (interval
-  recognition uses it for the picked-then-correct playback above; a game
-  without one just skips that step). `playNote(note, delayMs)` is provided
-  by the engine, so a game only needs to say *when* notes start; the
-  engine owns sending the actual MIDI and how long each note rings.
-- `games/index.js` — registry mapping game id → game object. Adding a new
-  game (stacked intervals, chord ID, "play this chord", scale-degree ID,
-  chord progressions, etc.) means adding one file here and one line to the
-  registry.
-- `engine.js` — orchestrates the current game: generates/replays/skips
-  questions, scores multiple-choice answers, and schedules the MIDI
-  note-on/off (reusing whichever output `recorder.js` already picked for
-  playback). Reports state to `main.js` via a render callback rather than
+- `games/theory.js` — shared interval table, MIDI note-name formatting,
+  and the root-then-second-note audio-scheduling helper, factored out once
+  a second game needed the same pieces.
+- `games/intervalRecognition.js`, `games/playInterval.js` — a game is a
+  plain object exposing `id`, `title`, `interactionType` (`'choice'` or
+  `'perform'`), `generateQuestion()`, and `describeQuestion(question)`.
+  Choice games also set `numOptions` and put `choices`/`correctIndex` on
+  the question; perform games instead implement `checkAnswer(question,
+  notes)` — `notes` is the 2 MIDI note numbers played, in order — since
+  there's no pedal-choice index to compare. `playQuestion(question,
+  playNote)` (audio prompt), `playMistake(question, answer, playNote)`
+  (audio on a wrong answer), and `describeMistake(question, answer)` (extra
+  feedback text) are all optional — Play the Interval only uses the latter
+  two, since it has no audio prompt of its own. `playNote(note, delayMs)`
+  is provided by the engine, so a game only ever decides *when* notes
+  start; the engine owns sending the actual MIDI.
+- `games/index.js` — registry mapping game id → game object, plus
+  `gameOrder`, the explicit rotation order. Adding a new game (stacked
+  intervals, chord ID, "play this chord", scale-degree ID, chord
+  progressions, etc.) means adding one file + one entry in each of the two
+  exports here.
+- `engine.js` — orchestrates the active game and the rotation/rounds state
+  machine (replay/skip/score an answer, advance rounds, switch games),
+  schedules the MIDI note-on/off (reusing whichever output `recorder.js`
+  already picked for playback), and — new for perform games — exposes
+  `handlePianoMessage(msg)`, fed every live piano note from `main.js` while
+  `state.mode === 'earTraining'`. It's guarded by an internal `active` flag
+  (set only while a session is actually on screen) so notes played during
+  ordinary sheet-music practice can never leak into a dormant perform-game
+  question. Reports state to `main.js` via a render callback rather than
   touching the DOM itself, so the UI layer stays swappable.
-
-A future "perform" style game (play back what you hear, play a given
-chord) would need live piano input rather than pedal choices — `engine.js`
-has a comment marking where `main.js`'s existing `handlePianoMessage` piano
-feed would plug in for that case; not built yet since the current game
-doesn't need it.
 
 ## Page rendering
 

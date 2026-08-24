@@ -26,6 +26,7 @@ const tapZoneNext = document.getElementById('tap-zone-next');
 const earTrainingEl = document.getElementById('ear-training');
 const etGameTitleEl = document.getElementById('et-game-title');
 const etPromptEl = document.getElementById('et-prompt');
+const etOptionsEl = document.getElementById('et-options');
 const etOptionEls = [...document.querySelectorAll('.et-option')];
 const etFeedbackEl = document.getElementById('et-feedback');
 
@@ -157,20 +158,26 @@ function switchToEarTraining() {
 }
 
 function renderEarTraining(etState) {
-  etGameTitleEl.textContent = etState.gameTitle;
+  etGameTitleEl.textContent = `${etState.gameTitle} — round ${etState.progress.round}/${etState.progress.of}`;
   etPromptEl.textContent = etState.prompt;
 
-  etOptionEls.forEach((el, i) => {
-    el.textContent = etState.choices[i];
-    el.classList.remove('correct', 'incorrect');
-    if (etState.feedback) {
-      if (i === etState.feedback.correctIndex) el.classList.add('correct');
-      else if (etState.feedback.correct === false && i === etState.feedback.selectedIndex) el.classList.add('incorrect');
-    }
-  });
+  const isChoice = etState.interactionType === 'choice';
+  etOptionsEl.classList.toggle('hidden', !isChoice);
+
+  if (isChoice) {
+    etOptionEls.forEach((el, i) => {
+      el.textContent = etState.choices[i];
+      el.classList.remove('correct', 'incorrect');
+      if (etState.feedback) {
+        if (i === etState.feedback.correctIndex) el.classList.add('correct');
+        else if (etState.feedback.correct === false && i === etState.feedback.selectedIndex) el.classList.add('incorrect');
+      }
+    });
+  }
 
   if (etState.feedback) {
-    etFeedbackEl.textContent = etState.feedback.correct ? 'Correct!' : 'Not quite - try again';
+    const headline = etState.feedback.correct ? 'Correct!' : 'Not quite - try again';
+    etFeedbackEl.textContent = etState.feedback.detail ? `${headline} ${etState.feedback.detail}` : headline;
     etFeedbackEl.classList.toggle('correct', etState.feedback.correct);
     etFeedbackEl.classList.toggle('incorrect', !etState.feedback.correct);
   } else {
@@ -335,7 +342,10 @@ async function start() {
       midiStatusEl.textContent = status;
       console.log(`[MIDI] ${status}`);
     },
-    onPianoMessage: handlePianoMessage,
+    onPianoMessage: (msg) => {
+      handlePianoMessage(msg);
+      if (state.mode === 'earTraining') earTraining.handlePianoMessage(msg);
+    },
     // Reruns on every hot-plug, not just at startup - so turning the
     // e-piano on after the app has already loaded still gets it detected
     // and wired up for both recording (input) and playback (output),
