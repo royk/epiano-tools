@@ -78,10 +78,12 @@ numbers into `config.json`. Restart `npm start` after editing the config.
 
 **Duplicate/bouncy presses:** some pedals report one press as more than one
 MIDI message (e.g. echoed on a second port, or a switch that bounces through
-a couple of values). `src/midi.js` enforces a flat 300ms cooldown after any
+a couple of values). `src/midi.js` enforces a flat 500ms cooldown after any
 action fires — any further action trigger within that window is ignored, so
 one press can't turn two pages regardless of how many raw messages the
-pedal actually sends for it.
+pedal actually sends for it. The cooldown is global and generic over
+whatever action names are in `config.json`'s `midi` map, so it covers new
+action banks (e.g. ear training's CCs) automatically, with no code change.
 
 ## Controls (keyboard/touch fallback)
 

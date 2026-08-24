@@ -1,0 +1,148 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A kiosk webapp ("sheetreader") that runs on a NUC connected to an e-piano.
+It displays sheet music PDFs and turns pages from a MIDI foot controller
+(Nektar Pacer), records/plays back/exports practice takes from the piano,
+and — newest addition — runs ear-training exercises, all driven by the
+same 12-pedal MIDI controller with keyboard/touch as a dev fallback. No UI
+framework: plain DOM manipulation, ES modules, Vite for bundling.
+
+## Commands
+
+```
+npm install         # first time / after pulling dependency changes
+npm run dev          # server (3131) + Vite dev server (5173) together, auto-reload
+npm run build         # vite build -> dist/
+npm start            # node server.js, serves dist/ (run build first)
+```
+
+There is no lint or test script configured — nothing to run beyond the
+above. Verify changes by actually running `npm run dev` and driving the
+app (keyboard fallback works without MIDI hardware — see **Controls**
+below); Web MIDI requires a Chromium browser (Chrome/Edge).
+
+`npm install` can leave out the platform-specific `@napi-rs/canvas-*`
+native binary (a known npm optional-deps resolution bug) — if
+`node server.js` throws `ERR_INTERNAL_ASSERTION` or complains about
+"Cannot load @napi-rs/canvas", `rm -rf node_modules && npm install` fixes
+it.
+
+## Architecture
+
+**Split**: `server.js` (Express, Node) does PDF rasterization, setlist
+building, and recording export. `src/*.js` (browser, ES modules, no
+framework) does MIDI I/O, rendering, and all UI state. `index.html` /
+`src/style.css` are the single-page shell — different "screens" are just
+sibling `<div>`s toggled via a `.hidden` class, not routes.
+
+**Config-driven MIDI dispatch** (`config.json` + `src/midi.js`): every
+physical pedal maps to a named "action" in `config.json`'s `midi` object
+(list of message matchers per action — type/note/controller/value/min).
+`initMidi()` in `src/midi.js` is completely generic over whatever action
+names appear in the config; it has no knowledge of what `nextPage` or
+`etOption1` *mean*. Adding a new pedal-driven feature is: add action
+name(s) + CC mapping to `config.json`, then wire the name to a handler in
+`src/main.js`. A single flat 500ms debounce (`DEBOUNCE_MS` in
+`src/midi.js`) sits in front of *all* actions, regardless of bank —
+verified in earlier work that it applies uniformly to old and new pedal
+groups (same-pedal bounce, cross-pedal, cross-bank all share one cooldown
+clock; see git history / PR notes for the validation approach if you need
+to re-verify after touching `midi.js`).
+
+**One physical 6-pedal set, switched to a different CC range per app
+mode**: the Nektar Pacer has only 6 footswitches, but its onboard programs
+let you remap what CCs those same 6 switches send — so "12 pedals" isn't
+real hardware, it's two *programs* (CC27-32 for sheet music, CC33-38 for
+ear training) sharing one set of switches. The intended workflow is: the
+performer flips the Pacer to a program, and the app mode follows — so each
+app mode is designed to claim up to 6 CCs (one program's worth), never
+more. This generalizes cleanly to further modes later (a third mode would
+just be a third program/CC block, e.g. CC39-44) without changing the
+dispatch pattern. Pressing any pedal in a mode's CC block switches
+`src/main.js`'s `state.mode` to that mode (idempotent if already there)
+*and* performs that pedal's action in the same press — see
+`doSheetAction` / `doEarAction` and `switchToSheetMode` /
+`switchToEarTraining` in `src/main.js`. Keyboard fallback keys route
+through the exact same wrapper functions as MIDI actions, so pedal and
+keyboard behavior can't drift apart.
+
+**Ear training is a game-plugin system** (`src/earTraining/`), built this
+way on purpose because more games are planned (stacked intervals, chord
+ID, "play this chord", scale-degree ID, chord progressions):
+- A game is a plain object (see `games/intervalRecognition.js`) exposing
+  `generateQuestion()`, `playQuestion(question, playNote)`, and
+  `describeQuestion(question)`. It never touches MIDI I/O or the DOM
+  directly — `playNote(note, delayMs)` is handed to it by the engine, so a
+  game only decides *when* notes start.
+- `games/index.js` is the registry (game id -> game object) — adding a
+  game is one new file + one line here, no changes to dispatch plumbing.
+- `engine.js` orchestrates the active game (replay/skip/score an answer),
+  owns MIDI note-on/off scheduling, and reports state to `main.js` via a
+  render callback rather than touching the DOM — same pattern as
+  `recorder.js`'s `onRecorderStateChange`.
+- Only "choice" style games (pick from 4 options) exist today. A future
+  "perform" style game (play back what you hear) would need live piano
+  note input; `engine.js` has a comment marking where `main.js`'s existing
+  `handlePianoMessage` piano feed would plug in for that — not built yet.
+
+**Recorder** (`src/recorder.js` + `midiExport.js`, ported from
+[instant-loopback-recorder](https://github.com/royk/instant-loopback-recorder)):
+a state machine (`listening -> armed -> recording -> listening`, or
+`-> playback -> listening`) that captures raw MIDI messages from whichever
+input isn't the pedal (device detection: anything not matching
+`/pacer|nektar/i` in `src/midi.js` is treated as the piano). Export POSTs
+recorded messages to `/api/recordings`, which `midiExport.js` turns into a
+`.mid` file server-side via `@tonejs/midi` — note velocities/CC values
+must be divided by 127 before handing them to that library (it wants
+normalized 0-1 floats; the original CLI this was ported from didn't do
+this and silently lost all dynamics).
+
+**PDF rendering is entirely server-side** (`pdfRenderer.js`, via pdf.js's
+Node build + `@napi-rs/canvas` for a prebuilt-binary canvas, avoiding
+native compilation on the Windows kiosk PC). Rendered pages are cached to
+disk (`.cache/pages/`, keyed by file content mtime + page + resolution) —
+`server.js`'s `warmupSetlist()` pre-renders the entire setlist in the
+background at the kiosk's actual screen resolution as soon as it's known
+from the first page request, so a performance never hits a cold render.
+The browser (`src/pdfViewer.js`) just fetches and draws PNGs; it never
+runs pdf.js itself.
+
+**Device hot-plug**: `src/midi.js`'s `access.onstatechange` re-runs device
+detection/wiring on every MIDI connect/disconnect (e.g. turning the piano
+on after the kiosk has already booted), not just at page load — no reload
+needed. `main.js`'s `onDevicesChanged` callback re-picks the recorder's
+and ear-training engine's MIDI output every time this fires.
+
+## Key files
+
+| File | Role |
+|---|---|
+| `config.json` | Pedal-to-action MIDI mappings, setlist config, port |
+| `src/midi.js` | Raw MIDI parsing, config-driven action dispatch, debounce |
+| `src/main.js` | App state, mode switching, all UI wiring (keyboard/pedal/touch) |
+| `src/recorder.js` | Record/playback state machine |
+| `src/earTraining/engine.js` | Ear-training session orchestration |
+| `src/earTraining/games/` | Game plugins (one file per game + registry) |
+| `server.js` | Express API, setlist building, PDF cache warmup |
+| `pdfRenderer.js` | Server-side PDF -> PNG rasterization + disk cache |
+| `midiExport.js` | Recorded messages -> `.mid` file |
+| `scripts/start-kiosk.*` | Boots Chrome/Edge in kiosk mode against the app |
+
+## Gotchas worth knowing before touching things
+
+- **Finding real pedal CC/note numbers**: run the app, press `d` for the
+  on-screen MIDI debug log, step on the pedal. Don't guess numbers.
+- **`config.json` requires a server restart** (`npm start`/`npm run dev`)
+  to take effect — it's read once at server startup and served via
+  `/api/config`.
+- Kiosk has no mouse/keyboard at showtime — `src/main.js`'s `start()`
+  deliberately has no "click to begin" gate. The one unavoidable manual
+  step is the browser's one-time "Allow MIDI devices?" permission prompt
+  (see README's **Running at boot** section for how that's made a
+  one-time cost).
+- `music/`, `recordings/`, `.cache/`, and `dist/` are all git-ignored
+  (generated/local content, not source).
