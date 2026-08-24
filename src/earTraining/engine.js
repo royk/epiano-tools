@@ -123,5 +123,10 @@ export function selectOption(index) {
       emitRender();
       playCurrentQuestion();
     }, ADVANCE_DELAY_MS);
+  } else if (currentGame.playMistake) {
+    // Cancel anything still playing (e.g. an earlier mistake sequence, if
+    // they guess wrong again before it finished) so sequences never overlap.
+    clearScheduled();
+    currentGame.playMistake(question, index, playNote);
   }
 }

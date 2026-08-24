@@ -75,9 +75,13 @@ way on purpose because more games are planned (stacked intervals, chord
 ID, "play this chord", scale-degree ID, chord progressions):
 - A game is a plain object (see `games/intervalRecognition.js`) exposing
   `generateQuestion()`, `playQuestion(question, playNote)`, and
-  `describeQuestion(question)`. It never touches MIDI I/O or the DOM
-  directly — `playNote(note, delayMs)` is handed to it by the engine, so a
-  game only decides *when* notes start.
+  `describeQuestion(question)`, plus an optional `playMistake(question,
+  selectedIndex, playNote)` that the engine calls on a wrong answer (used
+  by interval recognition to play the picked-wrong interval immediately
+  followed by the correct one, same root both times, for contrast — a game
+  without one just doesn't get that step). None of this touches MIDI I/O or
+  the DOM directly — `playNote(note, delayMs)` is handed in by the engine,
+  so a game only decides *when* notes start.
 - `games/index.js` is the registry (game id -> game object) — adding a
   game is one new file + one line here, no changes to dispatch plumbing.
 - `engine.js` orchestrates the active game (replay/skip/score an answer),

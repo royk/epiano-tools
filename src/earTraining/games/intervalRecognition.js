@@ -24,6 +24,7 @@ const ROOT_MAX = 72; // C5
 
 const NOTE_HOLD_MS = 650;
 const NOTE_GAP_MS = 300;
+const MISTAKE_PAUSE_MS = 500; // gap between "what you picked" and "what was asked"
 
 function randomInt(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1));
@@ -48,6 +49,15 @@ function shuffle(arr) {
   return copy;
 }
 
+// Schedules one root-then-second-note interval starting at startAtMs, and
+// returns the time (ms, relative to the same clock) it finishes ringing -
+// so a caller can chain another interval right after it.
+function scheduleInterval(rootNote, secondNote, startAtMs, playNote) {
+  playNote(rootNote, startAtMs);
+  playNote(secondNote, startAtMs + NOTE_HOLD_MS + NOTE_GAP_MS);
+  return startAtMs + NOTE_HOLD_MS + NOTE_GAP_MS + NOTE_HOLD_MS;
+}
+
 export const intervalRecognition = {
   id: 'interval-recognition',
   title: 'Interval Recognition',
@@ -61,15 +71,16 @@ export const intervalRecognition = {
     const secondNote = ascending ? rootNote + interval.semitones : rootNote - interval.semitones;
 
     const distractors = pickDistractors(interval.semitones, 3);
-    const choices = shuffle([interval, ...distractors]);
-    const correctIndex = choices.findIndex((c) => c.semitones === interval.semitones);
+    const choiceIntervals = shuffle([interval, ...distractors]);
+    const correctIndex = choiceIntervals.findIndex((c) => c.semitones === interval.semitones);
 
     return {
       rootNote,
       secondNote,
       interval,
       ascending,
-      choices: choices.map((c) => c.name),
+      choices: choiceIntervals.map((c) => c.name),
+      choiceIntervals, // full {semitones, name} per choice, parallel to `choices` - lets playMistake look up what a given wrong pick actually sounds like
       correctIndex,
     };
   },
@@ -77,8 +88,21 @@ export const intervalRecognition = {
   // playNote(note, delayMs) is supplied by the engine - it schedules a
   // note-on/note-off pair on the shared MIDI output.
   playQuestion(question, playNote) {
-    playNote(question.rootNote, 0);
-    playNote(question.secondNote, NOTE_HOLD_MS + NOTE_GAP_MS);
+    scheduleInterval(question.rootNote, question.secondNote, 0, playNote);
+  },
+
+  // Called on a wrong answer: play the interval the performer actually
+  // picked (same root, same direction, wrong distance) immediately followed
+  // by the interval that was actually asked, so the two are easy to compare
+  // by ear back-to-back.
+  playMistake(question, selectedIndex, playNote) {
+    const picked = question.choiceIntervals[selectedIndex];
+    const pickedSecondNote = question.ascending
+      ? question.rootNote + picked.semitones
+      : question.rootNote - picked.semitones;
+
+    const pickedEndsAt = scheduleInterval(question.rootNote, pickedSecondNote, 0, playNote);
+    scheduleInterval(question.rootNote, question.secondNote, pickedEndsAt + MISTAKE_PAUSE_MS, playNote);
   },
 
   describeQuestion() {

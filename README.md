@@ -183,16 +183,22 @@ options, `l` to replay, `k` to skip):
 **The one game so far — Interval Recognition**: the app plays two notes on
 the piano, one after the other (never stacked), and you pick the interval's
 name from 4 choices. A correct answer shows green feedback and
-auto-advances to a new question after a moment; an incorrect answer shows
-red and lets you try again on the same question.
+auto-advances to a new question after a moment. An incorrect answer shows
+red, then plays the interval you actually picked (same root note, same
+direction, just the wrong distance) immediately followed by the interval
+that was actually asked — so the two are easy to compare by ear back to
+back — and lets you try again on the same question.
 
 **Architecture** (`src/earTraining/`), built so more games can be added
 without touching the pedal-dispatch plumbing in `src/main.js`:
 - `games/intervalRecognition.js` — a game is a plain object exposing
   `generateQuestion()`, `playQuestion(question, playNote)`, and
-  `describeQuestion(question)`. `playNote(note, delayMs)` is provided by
-  the engine, so a game only needs to say *when* notes start; the engine
-  owns sending the actual MIDI and how long each note rings.
+  `describeQuestion(question)`, plus an optional `playMistake(question,
+  selectedIndex, playNote)` the engine calls on a wrong answer (interval
+  recognition uses it for the picked-then-correct playback above; a game
+  without one just skips that step). `playNote(note, delayMs)` is provided
+  by the engine, so a game only needs to say *when* notes start; the
+  engine owns sending the actual MIDI and how long each note rings.
 - `games/index.js` — registry mapping game id → game object. Adding a new
   game (stacked intervals, chord ID, "play this chord", scale-degree ID,
   chord progressions, etc.) means adding one file here and one line to the
