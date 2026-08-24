@@ -5,6 +5,12 @@ import { fileURLToPath } from 'url';
 import { getNumPages, makeDiskCache } from './pdfRenderer.js';
 import { saveRecording } from './midiExport.js';
 
+// On Windows this also renames the console window (kiosk startup runs it
+// minimized rather than hidden - see scripts/start-kiosk.ps1 - specifically
+// so it can be found in the taskbar/Task Manager and killed/restarted
+// without hunting through a list of bare "node.exe" entries).
+process.title = 'sheetreader-server';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const configPath = path.join(__dirname, 'config.json');
 

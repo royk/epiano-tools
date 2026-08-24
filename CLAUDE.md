@@ -132,6 +132,15 @@ and ear-training engine's MIDI output every time this fires.
 | `midiExport.js` | Recorded messages -> `.mid` file |
 | `scripts/start-kiosk.*` | Boots Chrome/Edge in kiosk mode against the app |
 
+`scripts/start-kiosk.ps1` also self-updates before launching: best-effort
+`git fetch` + fast-forward merge, and only rebuilds (`npm install` +
+`npm run build`) if that actually moved `HEAD`. Every step there is
+wrapped to warn-and-continue rather than block startup (no network at a
+venue must never prevent the app from launching with whatever's already on
+disk). The server process itself is started minimized (not hidden) with
+`process.title` set in `server.js`, specifically so it has a taskbar/Task
+Manager entry and can be found and killed on purpose.
+
 ## Gotchas worth knowing before touching things
 
 - **Finding real pedal CC/note numbers**: run the app, press `d` for the

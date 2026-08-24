@@ -241,6 +241,23 @@ before the whole song has been viewed once.
 `--kiosk` fullscreen mode pointed at it. `scripts/start-kiosk.bat` is a
 double-clickable wrapper around it.
 
+**Auto-update on launch**: before starting anything, the script tries to
+`git fetch` + fast-forward merge from the tracked remote branch, and only
+if that actually moved `HEAD` does it run `npm install` and `npm run
+build`. Both the git step and the rebuild are best-effort — a venue with
+no network, a dirty working tree, or a failed build all just log a warning
+and fall through to starting the app with whatever code/build is already
+on disk. Nothing here ever blocks the show.
+
+**Finding and restarting the server process**: the Node server is started
+minimized rather than hidden, and sets its own console window title to
+`sheetreader-server` (see `process.title` near the top of `server.js`) —
+so unlike before, it shows up in the taskbar and in Task Manager (search
+for "sheetreader-server" or look under `node.exe`) instead of running as
+an invisible background process. Ending that task and re-running
+`start-kiosk.bat`/`.ps1` is the way to force a restart (e.g. to pick up a
+config change, or after a manual `git pull`).
+
 To run automatically when the kiosk PC turns on:
 
 1. Enable auto-login for the Windows account (Settings → Accounts → Sign-in
