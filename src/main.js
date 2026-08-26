@@ -187,12 +187,18 @@ function renderEarTraining(etState) {
 }
 
 function doSheetAction(name) {
-  switchToSheetMode();
+  if (state.mode !== 'sheet') {
+    switchToSheetMode();
+    return;
+  }
   sheetActions[name]?.();
 }
 
 function doEarAction(name) {
-  switchToEarTraining();
+  if (state.mode !== 'earTraining') {
+    switchToEarTraining();
+    return;
+  }
   earActions[name]?.();
 }
 
