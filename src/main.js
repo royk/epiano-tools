@@ -11,6 +11,7 @@ import {
   onRecorderStateChange,
 } from './recorder.js';
 import * as earTraining from './earTraining/engine.js';
+import * as fileManager from './fileManager.js';
 
 const hud = document.getElementById('hud');
 const hudTitle = document.getElementById('hud-title');
@@ -29,6 +30,9 @@ const etPromptEl = document.getElementById('et-prompt');
 const etOptionsEl = document.getElementById('et-options');
 const etOptionEls = [...document.querySelectorAll('.et-option')];
 const etFeedbackEl = document.getElementById('et-feedback');
+const fileManagerEl = document.getElementById('file-manager');
+const fmListEl = document.getElementById('fm-list');
+const fmStatusEl = document.getElementById('fm-status');
 
 const SHEET_ACTIONS = new Set([
   'nextPage',
@@ -40,13 +44,21 @@ const SHEET_ACTIONS = new Set([
   'export',
 ]);
 const EAR_ACTIONS = new Set(['etReplay', 'etSkip', 'etOption1', 'etOption2', 'etOption3', 'etOption4']);
+const FILES_ACTIONS = new Set([
+  'filesPrev',
+  'filesNext',
+  'filesPlay',
+  'filesDelete',
+  'filesMove',
+  'filesStop',
+]);
 
 const state = {
   songs: [],
   songIndex: 0,
   page: 1,
   numPages: 0,
-  mode: 'sheet', // 'sheet' | 'earTraining'
+  mode: 'sheet', // 'sheet' | 'earTraining' | 'files'
 };
 
 let hudTimer = null;
@@ -136,11 +148,25 @@ const earActions = {
   etOption4: () => earTraining.selectOption(3),
 };
 
+const filesActions = {
+  filesPrev: fileManager.prev,
+  filesNext: fileManager.next,
+  filesPlay: fileManager.play,
+  filesDelete: fileManager.remove,
+  filesMove: fileManager.move,
+  filesStop: fileManager.stopPlayback,
+};
+
+// The three modes are mutually exclusive; each switch hides the other two
+// screens and tells their engines to stand down (cancel audio/playback) so
+// nothing they scheduled can fire after the mode is gone.
 function switchToSheetMode() {
   if (state.mode === 'sheet') return;
   state.mode = 'sheet';
   earTraining.stop();
+  fileManager.stop();
   earTrainingEl.classList.add('hidden');
+  fileManagerEl.classList.add('hidden');
   pageCanvas.classList.remove('hidden');
   tapZonePrev.classList.remove('hidden');
   tapZoneNext.classList.remove('hidden');
@@ -150,11 +176,25 @@ function switchToSheetMode() {
 function switchToEarTraining() {
   if (state.mode === 'earTraining') return;
   state.mode = 'earTraining';
+  fileManager.stop();
   pageCanvas.classList.add('hidden');
   tapZonePrev.classList.add('hidden');
   tapZoneNext.classList.add('hidden');
+  fileManagerEl.classList.add('hidden');
   earTrainingEl.classList.remove('hidden');
   earTraining.start(renderEarTraining);
+}
+
+function switchToFilesMode() {
+  if (state.mode === 'files') return;
+  state.mode = 'files';
+  earTraining.stop();
+  pageCanvas.classList.add('hidden');
+  tapZonePrev.classList.add('hidden');
+  tapZoneNext.classList.add('hidden');
+  earTrainingEl.classList.add('hidden');
+  fileManagerEl.classList.remove('hidden');
+  fileManager.start(renderFiles);
 }
 
 function renderEarTraining(etState) {
@@ -186,6 +226,29 @@ function renderEarTraining(etState) {
   }
 }
 
+function renderFiles(fmState) {
+  fmListEl.innerHTML = '';
+  if (!fmState.files.length) {
+    const li = document.createElement('li');
+    li.className = 'fm-empty';
+    li.textContent = 'No recordings on disk';
+    fmListEl.appendChild(li);
+  } else {
+    fmState.files.forEach((f, i) => {
+      const li = document.createElement('li');
+      li.className = 'fm-item';
+      if (i === fmState.selected) li.classList.add('selected');
+      if (f.name === fmState.playingFile) li.classList.add('playing');
+      const kb = Math.max(1, Math.round(f.size / 1024));
+      li.textContent = `${f.name === fmState.playingFile ? '▶ ' : ''}${f.name}  ·  ${kb} KB`;
+      fmListEl.appendChild(li);
+      if (i === fmState.selected) li.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  fmStatusEl.textContent = fmState.status || '';
+  fmStatusEl.classList.toggle('pending', !!fmState.pending);
+}
+
 function doSheetAction(name) {
   if (state.mode !== 'sheet') {
     switchToSheetMode();
@@ -200,6 +263,14 @@ function doEarAction(name) {
     return;
   }
   earActions[name]?.();
+}
+
+function doFilesAction(name) {
+  if (state.mode !== 'files') {
+    switchToFilesMode();
+    return;
+  }
+  filesActions[name]?.();
 }
 
 function updateRecorderStatus(recState) {
@@ -286,6 +357,25 @@ function wireInput() {
       case 'k':
         doEarAction('etSkip');
         break;
+      // MIDI-files mode (dev fallback for pedals 1-6 / CC39-44)
+      case '[':
+        doFilesAction('filesPrev');
+        break;
+      case ']':
+        doFilesAction('filesNext');
+        break;
+      case '\\':
+        doFilesAction('filesPlay');
+        break;
+      case 'Delete':
+        doFilesAction('filesDelete');
+        break;
+      case 'm':
+        doFilesAction('filesMove');
+        break;
+      case '0':
+        doFilesAction('filesStop');
+        break;
       default:
         break;
     }
@@ -341,6 +431,7 @@ async function start() {
     mappings: config.midi,
     onAction: (action) => {
       if (EAR_ACTIONS.has(action)) doEarAction(action);
+      else if (FILES_ACTIONS.has(action)) doFilesAction(action);
       else if (SHEET_ACTIONS.has(action)) doSheetAction(action);
     },
     onMessage: appendMidiLog,
@@ -360,6 +451,7 @@ async function start() {
       const output = pickOutput(access, pianoInput?.name, pedalPattern);
       setOutput(output);
       earTraining.setOutput(output);
+      fileManager.setOutput(output);
       updatePianoStatus(!!pianoInput);
       console.log(
         pianoInput

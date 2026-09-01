@@ -7,9 +7,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A kiosk webapp ("sheetreader") that runs on a NUC connected to an e-piano.
 It displays sheet music PDFs and turns pages from a MIDI foot controller
 (Nektar Pacer), records/plays back/exports practice takes from the piano,
-and — newest addition — runs ear-training exercises, all driven by the
-same 12-pedal MIDI controller with keyboard/touch as a dev fallback. No UI
-framework: plain DOM manipulation, ES modules, Vite for bundling.
+runs ear-training exercises, and — newest addition — manages the exported
+`.mid` recordings (browse/play/delete, and move them onto the NUC's SD
+card). All three modes are driven by the same 6-switch MIDI controller
+(remapped to a different CC block per mode — see below), with
+keyboard/touch as a dev fallback. No UI framework: plain DOM manipulation,
+ES modules, Vite for bundling.
 
 ## Commands
 
@@ -55,25 +58,27 @@ to re-verify after touching `midi.js`).
 
 **One physical 6-pedal set, switched to a different CC range per app
 mode**: the Nektar Pacer has only 6 footswitches, but its onboard programs
-let you remap what CCs those same 6 switches send — so "12 pedals" isn't
-real hardware, it's two *programs* (CC27-32 for sheet music, CC33-38 for
-ear training) sharing one set of switches. The intended workflow is: the
-performer flips the Pacer to a program, and the app mode follows — so each
-app mode is designed to claim up to 6 CCs (one program's worth), never
-more. This generalizes cleanly to further modes later (a third mode would
-just be a third program/CC block, e.g. CC39-44) without changing the
+let you remap what CCs those same 6 switches send — so "18 pedals" isn't
+real hardware, it's three *programs* sharing one set of switches:
+CC27-32 for sheet music, CC33-38 for ear training, CC39-44 for MIDI-files
+management. The intended workflow is: the performer flips the Pacer to a
+program, and the app mode follows — so each app mode is designed to claim
+up to 6 CCs (one program's worth), never more. This generalizes cleanly to
+further modes later (a fourth would just be CC45-50) without changing the
 dispatch pattern. Pressing any pedal in a mode's CC block switches
-`src/main.js`'s `state.mode` to that mode (idempotent if already there)
-*and* performs that pedal's action in the same press — see
-`doSheetAction` / `doEarAction` and `switchToSheetMode` /
-`switchToEarTraining` in `src/main.js`. Keyboard fallback keys route
-through the exact same wrapper functions as MIDI actions, so pedal and
-keyboard behavior can't drift apart.
+`src/main.js`'s `state.mode` (`'sheet' | 'earTraining' | 'files'`) to that
+mode (idempotent if already there) *and* performs that pedal's action in
+the same press — see `doSheetAction` / `doEarAction` / `doFilesAction` and
+`switchToSheetMode` / `switchToEarTraining` / `switchToFilesMode` in
+`src/main.js` (each switch hides the other two screens and calls the other
+engines' `stop()` so nothing they scheduled fires after the mode is gone).
+Keyboard fallback keys route through the exact same wrapper functions as
+MIDI actions, so pedal and keyboard behavior can't drift apart.
 
 **Ear training is a game-plugin system with a fixed rotation**
 (`src/earTraining/`), built this way on purpose because more games are
-planned (stacked intervals, chord ID, "play this chord", scale-degree ID,
-chord progressions). A session plays `ROUNDS_PER_GAME` (4) questions of one
+planned (chord ID, "play this chord", scale-degree ID, chord
+progressions). A session plays `ROUNDS_PER_GAME` (4) questions of one
 game, then auto-advances to the next game in `games/index.js`'s
 `gameOrder`, wrapping around — there's no pedal free for a "switch game"
 control (all 6 are used by 4 options + replay + skip), so skipping a
@@ -130,6 +135,29 @@ must be divided by 127 before handing them to that library (it wants
 normalized 0-1 floats; the original CLI this was ported from didn't do
 this and silently lost all dynamics).
 
+**MIDI-files management** (`src/fileManager.js` + `midiImport.js`, the
+third app mode): browse the `.mid` files `midiExport.js` wrote to
+`recordings/`, play one back through the piano output, delete one, or
+"move" one (copy to the SD card at `config.sdCardDir`, then delete the
+local original). `src/fileManager.js` mirrors `earTraining/engine.js`:
+owns its own state + playback scheduling, reports to `main.js` via an
+`onRender` callback, gets its MIDI output from `onDevicesChanged`.
+Playback needs the saved take as timed messages, but the browser has no
+MIDI parser — so `midiImport.js` runs `@tonejs/midi` server-side to turn a
+`.mid` back into the exact `{ type, channel, note?/controller?, value,
+timestamp }` shape `recorder.js` records and replays (the precise inverse
+of `midiExport.js`, ×127 instead of ÷127). Server endpoints:
+`GET /api/recordings` (list, newest first, + whether `sdCardDir` is set),
+`GET /api/recordings/:file/messages`, `POST /api/recordings/:file/move`,
+`DELETE /api/recordings/:file` — all guarded by `resolveRecordingFile()`
+(basename only, must end `.mid`, must exist), same pattern as
+`resolveMusicFile()`. Delete and move are **two-press**: the first pedal
+press arms and shows what's pending, a second press of the *same* pedal
+within `CONFIRM_WINDOW_MS` (6s) commits, any other action or the timeout
+cancels — a single stray footswitch press must not destroy a take (same
+caution as `recorder.js`'s arm/disarm). Pedals (CC39-44): 1/2 prev/next,
+3 play, 4 delete, 5 move-to-SD, 6 stop playback.
+
 **PDF rendering is entirely server-side** (`pdfRenderer.js`, via pdf.js's
 Node build + `@napi-rs/canvas` for a prebuilt-binary canvas, avoiding
 native compilation on the Windows kiosk PC). Rendered pages are cached to
@@ -143,22 +171,25 @@ runs pdf.js itself.
 **Device hot-plug**: `src/midi.js`'s `access.onstatechange` re-runs device
 detection/wiring on every MIDI connect/disconnect (e.g. turning the piano
 on after the kiosk has already booted), not just at page load — no reload
-needed. `main.js`'s `onDevicesChanged` callback re-picks the recorder's
-and ear-training engine's MIDI output every time this fires.
+needed. `main.js`'s `onDevicesChanged` callback re-picks the MIDI output
+for the recorder, the ear-training engine, and the file-manager every time
+this fires.
 
 ## Key files
 
 | File | Role |
 |---|---|
-| `config.json` | Pedal-to-action MIDI mappings, setlist config, port |
+| `config.json` | Pedal-to-action MIDI mappings, setlist config, port, `sdCardDir` |
 | `src/midi.js` | Raw MIDI parsing, config-driven action dispatch, debounce |
 | `src/main.js` | App state, mode switching, all UI wiring (keyboard/pedal/touch) |
 | `src/recorder.js` | Record/playback state machine |
 | `src/earTraining/engine.js` | Ear-training session orchestration |
 | `src/earTraining/games/` | Game plugins (one file per game + registry) |
-| `server.js` | Express API, setlist building, PDF cache warmup |
+| `src/fileManager.js` | MIDI-files mode: browse/play/delete/move recordings |
+| `server.js` | Express API, setlist building, PDF cache warmup, recordings API |
 | `pdfRenderer.js` | Server-side PDF -> PNG rasterization + disk cache |
 | `midiExport.js` | Recorded messages -> `.mid` file |
+| `midiImport.js` | `.mid` file -> timed messages (for files-mode playback) |
 | `scripts/start-kiosk.*` | Boots Chrome/Edge in kiosk mode against the app |
 
 `scripts/start-kiosk.ps1` also self-updates before launching: best-effort
@@ -177,6 +208,11 @@ Manager entry and can be found and killed on purpose.
 - **`config.json` requires a server restart** (`npm start`/`npm run dev`)
   to take effect — it's read once at server startup and served via
   `/api/config`.
+- **`config.sdCardDir`** is where files-mode "move to SD card" copies
+  recordings (default `E:/sheetreader-recordings`). Server-only (not sent
+  to the client); the drive letter is a guess — set it to the kiosk's
+  actual SD slot. Move returns a clean 400 if that drive isn't mounted;
+  the directory itself is created on first move.
 - Kiosk has no mouse/keyboard at showtime — `src/main.js`'s `start()`
   deliberately has no "click to begin" gate. The one unavoidable manual
   step is the browser's one-time "Allow MIDI devices?" permission prompt

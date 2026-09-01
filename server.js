@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getNumPages, makeDiskCache } from './pdfRenderer.js';
 import { saveRecording } from './midiExport.js';
+import { midiFileToMessages } from './midiImport.js';
 
 // On Windows this also renames the console window (kiosk startup runs it
 // minimized rather than hidden - see scripts/start-kiosk.ps1 - specifically
@@ -25,6 +26,17 @@ const distDir = path.join(__dirname, 'dist');
 const port = config.port || 3131;
 const pageCache = makeDiskCache(path.join(__dirname, '.cache', 'pages'));
 const recordingsDir = path.join(__dirname, 'recordings');
+// Where "move to SD card" copies recordings before deleting the local copy.
+// Absolute (e.g. "E:/sheetreader-recordings") on the Windows kiosk; a
+// relative value is resolved against the app dir. Null disables the feature.
+const sdCardDir = config.sdCardDir ? path.resolve(__dirname, config.sdCardDir) : null;
+
+function resolveRecordingFile(rawName) {
+  const name = path.basename(rawName || ''); // strip any path components - no traversal
+  if (!name.toLowerCase().endsWith('.mid')) return null;
+  const filePath = path.join(recordingsDir, name);
+  return fs.existsSync(filePath) ? filePath : null;
+}
 
 function resolveMusicFile(rawName) {
   const name = path.basename(rawName); // strip any path components - no traversal
@@ -164,6 +176,76 @@ app.post('/api/recordings', (req, res) => {
   } catch (err) {
     console.error('[api] /api/recordings:', err);
     res.status(400).json({ error: err.message });
+  }
+});
+
+// --- MIDI-files management mode -------------------------------------------
+// List the exported .mid recordings on disk, newest first.
+app.get('/api/recordings', (_req, res) => {
+  try {
+    if (!fs.existsSync(recordingsDir)) return res.json({ files: [], sdCard: !!sdCardDir });
+    const files = fs
+      .readdirSync(recordingsDir)
+      .filter((f) => f.toLowerCase().endsWith('.mid'))
+      .map((name) => {
+        const st = fs.statSync(path.join(recordingsDir, name));
+        return { name, size: st.size, mtime: st.mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    res.json({ files, sdCard: !!sdCardDir });
+  } catch (err) {
+    console.error('[api] GET /api/recordings:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// A recording's contents as timed MIDI messages, for client-side playback
+// (the browser has no MIDI parser - see midiImport.js).
+app.get('/api/recordings/:file/messages', (req, res) => {
+  const filePath = resolveRecordingFile(req.params.file);
+  if (!filePath) return res.status(404).json({ error: 'Recording not found' });
+  try {
+    res.json({ messages: midiFileToMessages(fs.readFileSync(filePath)) });
+  } catch (err) {
+    console.error(`[api] /api/recordings/${req.params.file}/messages:`, err);
+    res.status(500).json({ error: `Could not read MIDI file: ${err.message}` });
+  }
+});
+
+// Move (copy + delete the local original) a recording to the SD card.
+app.post('/api/recordings/:file/move', (req, res) => {
+  const filePath = resolveRecordingFile(req.params.file);
+  if (!filePath) return res.status(404).json({ error: 'Recording not found' });
+  if (!sdCardDir) return res.status(400).json({ error: 'No sdCardDir configured' });
+
+  const drive = path.dirname(sdCardDir); // e.g. "E:/" - present only if the card is in
+  if (!fs.existsSync(drive)) {
+    return res.status(400).json({ error: `SD card not found (${drive} is not mounted)` });
+  }
+
+  try {
+    fs.mkdirSync(sdCardDir, { recursive: true });
+    const dest = path.join(sdCardDir, path.basename(filePath));
+    fs.copyFileSync(filePath, dest);
+    fs.unlinkSync(filePath);
+    console.log(`[recordings] moved ${path.basename(filePath)} -> ${dest}`);
+    res.json({ ok: true, dest });
+  } catch (err) {
+    console.error(`[api] /api/recordings/${req.params.file}/move:`, err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/recordings/:file', (req, res) => {
+  const filePath = resolveRecordingFile(req.params.file);
+  if (!filePath) return res.status(404).json({ error: 'Recording not found' });
+  try {
+    fs.unlinkSync(filePath);
+    console.log(`[recordings] deleted ${path.basename(filePath)}`);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(`[api] DELETE /api/recordings/${req.params.file}:`, err);
+    res.status(500).json({ error: err.message });
   }
 });
 

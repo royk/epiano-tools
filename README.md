@@ -57,10 +57,13 @@ more than one physical control can trigger the same action:
 }
 ```
 
-The default `config.json` is pre-mapped for a **Nektar Pacer** (footswitches
-send CC27–CC32): CC31/32 = previous/next page, CC30 = next song, CC27/28/29
-= record/playback/export (see **MIDI recording** below). Add extra rules to
-an existing action's list if you want a second footswitch to trigger it too.
+The default `config.json` is pre-mapped for a **Nektar Pacer**. Its 6
+footswitches are remapped (via the Pacer's onboard programs) to a
+different CC block per app mode: CC27–32 sheet music (CC31/32 =
+previous/next page, CC30 = next song, CC27/28/29 = record/playback/export),
+CC33–38 ear training (see **Ear training**), CC39–44 MIDI files management
+(see **MIDI files management**). Add extra rules to an existing action's
+list if you want a second footswitch to trigger it too.
 
 Matcher fields:
 - `type`: `"noteon"`, `"noteoff"`, `"cc"` (control change), or `"pc"` (program change)
@@ -93,6 +96,7 @@ action banks (e.g. ear training's CCs) automatically, with no code change.
 - Previous song: ↑ or `p`
 - Toggle MIDI debug log: `d`
 - Arm/stop record: `r` — Playback: `y` — Export: `x`
+- MIDI files mode: `[` / `]` browse — `\` play — `Delete` delete — `m` move to SD — `0` stop
 
 Page-turns roll continuously through the setlist: pressing "next page" on
 a song's last page advances to the next song's first page, and "previous
@@ -242,6 +246,34 @@ without touching the pedal-dispatch plumbing in `src/main.js`:
   ordinary sheet-music practice can never leak into a dormant perform-game
   question. Reports state to `main.js` via a render callback rather than
   touching the DOM itself, so the UI layer stays swappable.
+
+## MIDI files management
+
+A third kiosk mode for housekeeping the `.mid` files that **Export** (above)
+writes to `recordings/`. Pressing any of its 6 pedals switches into the
+mode (and performs that pedal's action); pressing a sheet-music or
+ear-training pedal switches straight back out.
+
+**Controls** — CC39–44 by default (keyboard fallback in brackets):
+- **Browse** (CC39 / CC40, `[` / `]`): move the selection up/down the list
+  of recordings (newest first), wrapping at the ends.
+- **Play** (CC41, `\`): play the selected recording out to the piano's MIDI
+  output, with its original timing. The server reads the `.mid` back into
+  timed messages (`midiImport.js`) since the browser has no MIDI parser.
+- **Delete** (CC42, `Delete`) and **Move to SD card** (CC43, `m`) are
+  **two-press**: the first press arms and shows what's pending (amber
+  status line), a second press of the *same* pedal within 6 seconds
+  actually does it, and any other pedal — or the 6-second timeout —
+  cancels. A single mis-step can't destroy a take. "Move" copies the file
+  to the SD card, then deletes the local original.
+- **Stop** (CC44, `0`): stop an in-progress playback (sends all-notes-off
+  so nothing hangs).
+
+**SD card location**: `config.json`'s `"sdCardDir"` (default
+`"E:/sheetreader-recordings"`) is where "move" copies files. Set the drive
+letter to match the kiosk's actual SD slot. The folder is created on the
+first move; if the drive isn't mounted, "move" fails with a visible error
+and the recording is left untouched.
 
 ## Page rendering
 

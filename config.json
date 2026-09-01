@@ -4,6 +4,8 @@
 
   "setlist": "auto",
 
+  "sdCardDir": "E:/sheetreader-recordings",
+
   "midi": {
     "prevPage": [
       { "type": "cc", "controller": 31, "value": 0 }
@@ -41,6 +43,25 @@
     ],
     "etOption4": [
       { "type": "cc", "controller": 38, "value": 0 }
+    ],
+
+    "filesPrev": [
+      { "type": "cc", "controller": 39, "value": 0 }
+    ],
+    "filesNext": [
+      { "type": "cc", "controller": 40, "value": 0 }
+    ],
+    "filesPlay": [
+      { "type": "cc", "controller": 41, "value": 0 }
+    ],
+    "filesDelete": [
+      { "type": "cc", "controller": 42, "value": 0 }
+    ],
+    "filesMove": [
+      { "type": "cc", "controller": 43, "value": 0 }
+    ],
+    "filesStop": [
+      { "type": "cc", "controller": 44, "value": 0 }
     ]
   }
 }
