@@ -1,28 +1,11 @@
-// First ear-training game: play two separated (not stacked) notes and ask
-// the performer to name the interval between them, from 4 choices.
+// Ear-training game: play two separated (melodic, not stacked) notes and
+// ask the performer to name the interval between them, from 4 choices.
+// Harmonic Interval Recognition is the same idea with the notes struck
+// together - the shared question-building lives in theory.js.
 
-import { INTERVALS, ROOT_MIN, ROOT_MAX, randomInt, scheduleInterval } from './theory.js';
+import { buildIntervalChoiceQuestion, scheduleInterval } from './theory.js';
 
 const MISTAKE_PAUSE_MS = 500; // gap between "what you picked" and "what was asked"
-
-function pickDistractors(correctSemitones, count) {
-  const pool = INTERVALS.filter((i) => i.semitones !== correctSemitones);
-  const picked = [];
-  while (picked.length < count && pool.length) {
-    const idx = randomInt(0, pool.length - 1);
-    picked.push(pool.splice(idx, 1)[0]);
-  }
-  return picked;
-}
-
-function shuffle(arr) {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = randomInt(0, i);
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
 
 export const intervalRecognition = {
   id: 'interval-recognition',
@@ -30,26 +13,7 @@ export const intervalRecognition = {
   interactionType: 'choice',
   numOptions: 4,
 
-  generateQuestion() {
-    const interval = INTERVALS[randomInt(0, INTERVALS.length - 1)];
-    const ascending = Math.random() < 0.5;
-    const rootNote = randomInt(ROOT_MIN, ROOT_MAX);
-    const secondNote = ascending ? rootNote + interval.semitones : rootNote - interval.semitones;
-
-    const distractors = pickDistractors(interval.semitones, 3);
-    const choiceIntervals = shuffle([interval, ...distractors]);
-    const correctIndex = choiceIntervals.findIndex((c) => c.semitones === interval.semitones);
-
-    return {
-      rootNote,
-      secondNote,
-      interval,
-      ascending,
-      choices: choiceIntervals.map((c) => c.name),
-      choiceIntervals, // full {semitones, name} per choice, parallel to `choices` - lets playMistake look up what a given wrong pick actually sounds like
-      correctIndex,
-    };
-  },
+  generateQuestion: buildIntervalChoiceQuestion,
 
   // playNote(note, delayMs) is supplied by the engine - it schedules a
   // note-on/note-off pair on the shared MIDI output.
